@@ -1,0 +1,9 @@
+{
+  "name": "rodbot-ra-hugme",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "montar": "node ferramentas/montar.mjs",
+    "test": "node --test testes/*.test.mjs"
+  }
+}
