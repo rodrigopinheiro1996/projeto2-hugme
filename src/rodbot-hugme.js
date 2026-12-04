@@ -1,10 +1,11 @@
 /*
-=== RodBot RA HugMe v3.2.0 — MAPA JS (4 passos) ===
+=== RodBot RA HugMe v3.3.0 — MAPA JS (4 passos da Resposta privada) ===
 URL: https://app.hugme.com.br/app.html#/tickets/minha-lista/...
 [Passo #1] ID de origem ........ #input-id-reclamacao
 [Passo #2] Resposta privada .... li.btn_resp_privada_tiqt > a.pointer
 [Passo #3] Busca por contato ... ticket-view-response[type="'ra-private-reply'"] > div.response-container > div.response-btn-reply > button.btn-model:nth-child(3)
 [Passo #4] Responder privado ... ticket-view-response[type="'ra-private-reply'"] > div.response-container > div.buttons-response > button.btn-undo
+[Resposta pública] ainda sem caminhos: o canal fica desligado até o Mapa JS dele.
 */
 (async function () {
 'use strict';
@@ -13,21 +14,63 @@ URL: https://app.hugme.com.br/app.html#/tickets/minha-lista/...
 const RodbotCore = (() => {
   'use strict';
 
-  // ---------- Mensagem pronta ----------
-  const MESSAGE_TEMPLATE = `Olá, [Nome do Cliente]! Quem fala é {Especialista}, do Reclame Aqui.
+  // ---------- Mensagem com marcadores por letra de coluna ----------
+  // {A}, {B}, ..., {Z}, {AA}, {AB}: a letra é a POSIÇÃO da coluna na planilha carregada.
+  // O valor vem da linha ligada ao ticket (mesma linha do ID Origem). Nenhum significado fixo por coluna.
+  const LETTER_RE = /\{([A-Z]{1,3})\}/g;
+  // Marcadores do modelo antigo e chaves que não são letras: avisados para não irem ao cliente sem querer.
+  const ODD_RE = /\{[^{}\n]*\}|\[Nome do Cliente\]/g;
 
-Tentei falar com você agora pouco pelo WhatsApp, no número {xx xxxx-xxxx}, sem sucesso.
-Sua reclamação já está comigo e quero resolvê-la o quanto antes, só preciso alinhar alguns pontos diretamente com você.
-Pode me indicar o melhor contato e horário para essa conversa? Responder este e-mail já garante que eu avance com seu caso.
+  function normalizeText(text) {
+    return String(text ?? '').replace(/\r\n?/g, '\n');
+  }
 
-Fico no aguardo!
-{Especialista}`;
+  function findPlaceholders(text) {
+    const t = normalizeText(text);
+    const letters = [];
+    const invalid = [];
+    let m;
+    ODD_RE.lastIndex = 0;
+    while ((m = ODD_RE.exec(t))) {
+      const valid = /^\{[A-Z]{1,3}\}$/.test(m[0]);
+      const list = valid ? letters : invalid;
+      const value = valid ? m[0].slice(1, -1) : m[0];
+      if (!list.includes(value)) list.push(value);
+    }
+    return { letters, invalid };
+  }
 
-  function buildMessage(cliente, especialista, telefone, template = MESSAGE_TEMPLATE) {
-    return template
-      .split('[Nome do Cliente]').join(String(cliente ?? '').trim())
-      .split('{Especialista}').join(String(especialista ?? '').trim())
-      .split('{xx xxxx-xxxx}').join(String(telefone ?? '').trim());
+  // Largura da planilha: a maior linha entre o cabeçalho e os dados.
+  function sheetWidth(rows, headerRowIndex = 0) {
+    let w = 0;
+    for (let r = headerRowIndex; r < (rows || []).length; r++) w = Math.max(w, (rows[r] || []).length);
+    return w;
+  }
+
+  // Problemas que impedem o lote inteiro de começar (lista vazia = texto pronto para usar).
+  function checkTemplate(text, width) {
+    const t = normalizeText(text);
+    const errors = [];
+    if (!t.trim()) errors.push('Mensagem vazia: escreva o texto antes de testar ou enviar.');
+    const { letters, invalid } = findPlaceholders(t);
+    for (const raw of invalid) errors.push(`Marcador não reconhecido: ${raw}. Use letras de coluna, ex.: {A}, {AA}.`);
+    const last = width > 0 ? colIndexToLetter(width - 1) : '';
+    for (const L of letters) {
+      if (colLetterToIndex(L) >= width) errors.push(`A coluna {${L}} não existe na planilha (última coluna: ${last || 'nenhuma'}).`);
+    }
+    return errors;
+  }
+
+  // Troca cada {LETRA} pelo valor da linha, numa passada só (um valor com "{B}" não é trocado de novo).
+  // Célula vazia ou só com espaços = falta de valor. "0" é valor.
+  function resolveMessage(text, row) {
+    const missing = [];
+    const message = normalizeText(text).replace(LETTER_RE, (all, L) => {
+      const v = normalizeText((row || [])[colLetterToIndex(L)] ?? '');
+      if (!v.trim()) { if (!missing.includes(L)) missing.push(L); return all; }
+      return v;
+    });
+    return { message, missing };
   }
 
   function escapeHtml(s) {
@@ -77,12 +120,10 @@ Fico no aguardo!
   }
 
   // Campos que o bot lê. `col` = posição padrão (a do bookmarklet original); `aliases` = nomes de cabeçalho aceitos.
+  // O texto da mensagem não usa estes campos: usa as letras {A}, {B}... escritas pelo operador.
   const FIELDS = {
     idOrigem: { label: 'ID Origem', col: 'C', required: true, aliases: ['Id Origem', 'ID da Origem', 'Id Reclamação', 'ID RA'] },
-    nome: { label: 'Nome do cliente', col: 'Q', required: true, aliases: ['Nome', 'Nome do Cliente', 'Cliente', 'Consumidor'] },
-    telefone: { label: 'Telefones', col: 'W', required: true, aliases: ['Telefones', 'Telefone', 'Celular', 'WhatsApp'] },
-    tags: { label: 'Tags (especialista)', col: 'AA', required: true, aliases: ['Tags', 'Tag', 'Especialista'] },
-    atribuido: { label: 'Atribuído para', col: 'AQ', required: false, aliases: ['Atribuído Para', 'Responsável'] }
+    nome: { label: 'Nome do cliente (só para conferência)', col: 'Q', required: false, aliases: ['Nome', 'Nome do Cliente', 'Cliente', 'Consumidor'] }
   };
 
   // Primeira linha (entre as 10 primeiras) que tem um cabeçalho de ID Origem.
@@ -128,28 +169,13 @@ Fico no aguardo!
     return out;
   }
 
-  // ---------- Especialista ----------
-  function resolveSpecialist(tagsCell, atribuidoCell) {
-    const raw = String(tagsCell ?? '').trim();
-    if (!raw) return { specialist: '', isAmbiguous: true, tags: [], reason: 'Coluna Tags vazia' };
-
-    const parts = raw.split(/[,;|\r\n]+/).map(s => s.trim()).filter(Boolean);
-    if (parts.length === 1) return { specialist: parts[0], isAmbiguous: false, tags: parts, reason: 'Tag única' };
-
-    const at = normalize(atribuidoCell);
-    if (at) {
-      const hit = parts.find(p => normalize(p) === at);
-      if (hit) return { specialist: hit, isAmbiguous: false, tags: parts, reason: `Igual a "Atribuído para": ${hit}` };
-    }
-    return { specialist: '', isAmbiguous: true, tags: parts, reason: `${parts.length} tags sem correspondência com "Atribuído para"` };
-  }
-
   // ---------- Fila ----------
   function cell(row, col) {
     return col && col.index >= 0 ? String(row[col.index] ?? '').trim() : '';
   }
 
-  function buildQueue(rows, columns, headerRowIndex, template = MESSAGE_TEMPLATE) {
+  // Uma linha da planilha = um ticket (ligado pelo ID Origem). `text` = mensagem do canal ativo.
+  function buildQueue(rows, columns, headerRowIndex, text) {
     const queue = [];
     const seen = new Set();
     for (let r = headerRowIndex + 1; r < rows.length; r++) {
@@ -158,54 +184,45 @@ Fico no aguardo!
 
       const idOrigem = cell(row, columns.idOrigem);
       const nomeCliente = cell(row, columns.nome);
-      const telefone = cell(row, columns.telefone).replace(/[\r\n]+/g, ' ').replace(/\s*;\s*/g, ' ; ').trim();
-      const tags = cell(row, columns.tags);
-      const atribuidoPara = cell(row, columns.atribuido);
-      const spec = resolveSpecialist(tags, atribuidoPara);
+      const { message, missing } = resolveMessage(text, row);
 
       const problems = [];
-      if (!idOrigem) problems.push('ID Origem vazio');
+      if (!idOrigem) problems.push('ID Origem vazio (sem ticket para responder)');
       else if (seen.has(idOrigem)) problems.push('ID Origem repetido na planilha');
-      if (!nomeCliente) problems.push('Nome vazio');
-      if (!telefone) problems.push('Telefone vazio');
+      for (const L of missing) problems.push(`{${L}} vazia na linha ${r + 1}`);
       if (idOrigem) seen.add(idOrigem);
 
-      const item = {
+      queue.push({
         rowNumber: r + 1,
         idOrigem,
         nomeCliente,
-        telefone,
-        tags,
-        atribuidoPara,
-        specialistName: spec.specialist,
-        isAmbiguous: spec.isAmbiguous,
-        ambiguityReason: spec.reason,
-        candidateTags: spec.tags,
+        cells: row,
+        message,
+        missing,
         problems,
         status: problems.length ? 'ignorado' : 'pendente',
         note: problems.join('; '),
         log: []
-      };
-      item.message = buildMessage(nomeCliente, spec.specialist || '{Especialista}', telefone, template);
-      queue.push(item);
+      });
     }
     return queue;
   }
 
-  // Um item só pode ir para o HugMe sem problemas na planilha e com especialista definido.
+  // Um item só pode ir para o HugMe sem problemas na planilha.
   function blockReason(item) {
-    if (item.problems && item.problems.length) return item.problems.join('; ');
-    if (item.isAmbiguous || !item.specialistName) return `Especialista indefinido (${item.ambiguityReason})`;
-    return '';
+    return item.problems && item.problems.length ? item.problems.join('; ') : '';
   }
 
-  // Verdadeiro quando o ÚNICO motivo de bloqueio é a falta de especialista
-  // (sem nenhum outro problema na planilha). Só essas linhas podem ser puladas.
-  const SKIP_NOTE = 'Pulado — sem especialista';
   const SKIP_NO_REPLY_NOTE = 'Pulado — sem botão "Resposta privada"';
-  function isMissingSpecialistOnly(item) {
-    if (item.problems && item.problems.length) return false;
-    return Boolean(item.isAmbiguous || !String(item.specialistName ?? '').trim());
+
+  // ---------- Canais ----------
+  const CHANNELS = {
+    privada: { id: 'privada', label: 'Resposta privada', destino: 'chega no e-mail do cliente', acao: 'ENVIAR POR E-MAIL' },
+    publica: { id: 'publica', label: 'Resposta pública', destino: 'fica visível no Reclame Aqui', acao: 'PUBLICAR NO RECLAME AQUI' }
+  };
+  // O histórico da v3.2.0 (chave = ID Origem) é todo da resposta privada: a chave privada continua igual.
+  function historyKey(channel, idOrigem) {
+    return channel === 'publica' ? `publica:${idOrigem}` : String(idOrigem);
   }
 
   // ---------- Leitor XLSX (ZIP + XML, só Web APIs padrão) ----------
@@ -355,21 +372,21 @@ Fico no aguardo!
   }
 
   // ---------- Log ----------
-  function buildLogEntry(item, { modo, resultado, nota }) {
+  function buildLogEntry(item, { modo, resultado, nota, canal }) {
     return {
       at: new Date().toISOString(),
+      canal: canal || 'privada', // 'privada' | 'publica'
       modo, // 'teste' | 'envio'
       resultado, // 'teste-ok' | 'enviado' | 'incerto' | 'erro' | 'pulado'
       idOrigem: item.idOrigem,
       linha: item.rowNumber,
       cliente: item.nomeCliente,
-      especialista: item.specialistName,
       nota: nota || ''
     };
   }
 
   function logToCsv(entries) {
-    const cols = ['at', 'modo', 'resultado', 'idOrigem', 'linha', 'cliente', 'especialista', 'nota'];
+    const cols = ['at', 'canal', 'modo', 'resultado', 'idOrigem', 'linha', 'cliente', 'nota'];
     const esc = v => {
       const s = String(v ?? '');
       return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -378,9 +395,13 @@ Fico no aguardo!
   }
 
   return {
-    MESSAGE_TEMPLATE,
     FIELDS,
-    buildMessage,
+    CHANNELS,
+    normalizeText,
+    findPlaceholders,
+    sheetWidth,
+    checkTemplate,
+    resolveMessage,
     escapeHtml,
     messageToHtml,
     normalize,
@@ -388,11 +409,9 @@ Fico no aguardo!
     colIndexToLetter,
     detectHeaderRow,
     resolveColumns,
-    resolveSpecialist,
     buildQueue,
     blockReason,
-    isMissingSpecialistOnly,
-    SKIP_NOTE,
+    historyKey,
     SKIP_NO_REPLY_NOTE,
     parseXlsx,
     buildLogEntry,
@@ -405,7 +424,7 @@ Fico no aguardo!
 // Concatenado depois de src/core.js pelo build.mjs, dentro de uma função async.
 // Depende de: RodbotCore.
 
-const VERSION = '3.2.0';
+const VERSION = '3.3.0';
 const C = RodbotCore;
 
 // 1. Origem: HugMe ou página simulada local
@@ -430,12 +449,20 @@ const SELECTORS = {
   step4_submit: `${PRIVATE_REPLY} > div.response-container > div.buttons-response > button.btn-undo`
 };
 
+// 3b. Resposta pública: SEM caminhos mapeados ainda. Nenhum seletor da resposta privada vale aqui.
+// Quando chegarem os JS Paths (Mapa JS), entram neste objeto e o canal é ligado.
+const PUBLIC_SELECTORS = null;
+const publicReady = () => Boolean(PUBLIC_SELECTORS);
+
 // 4. Armazenamento local
 const KEYS = {
   history: '__rodbot_hugme_history__', // { [idOrigem]: { status, at, note } } — compatível com a v2
   columns: '__rodbot_hugme_columns__',
   webhook: '__rodbot_hugme_webhook__',
-  log: '__rodbot_hugme_log__'
+  log: '__rodbot_hugme_log__',
+  channel: '__rodbot_hugme_canal__',
+  draftPrivada: '__rodbot_hugme_rascunho_privada__', // rascunhos separados: um canal nunca lê o do outro
+  draftPublica: '__rodbot_hugme_rascunho_publica__'
 };
 const store = {
   get(key, fallback) {
@@ -611,6 +638,7 @@ const Hugme = {
   }
 };
 
+
 // 7. Log (localStorage + webhook n8n opcional)
 let logEntries = store.get(KEYS.log, []);
 let webhookUrl = store.get(KEYS.webhook, '');
@@ -649,16 +677,26 @@ let columns = null;
 let savedColumns = store.get(KEYS.columns, {});
 let history = store.get(KEYS.history, {});
 let selectedIdx = 0;
-let run = null; // { mode: 'teste'|'envio', abort: AbortController, paused: boolean, skipMissing: boolean }
+let channel = store.get(KEYS.channel, 'privada') === 'publica' ? 'publica' : 'privada';
+const drafts = {
+  privada: String(store.get(KEYS.draftPrivada, '') ?? ''),
+  publica: String(store.get(KEYS.draftPublica, '') ?? '')
+};
+let run = null; // { mode, channel, text, abort, paused } — canal e texto copiados no início do lote
+
+const draftKey = ch => (ch === 'publica' ? KEYS.draftPublica : KEYS.draftPrivada);
+const width = () => C.sheetWidth(rows, headerIdx);
+const templateErrors = (ch = channel) => C.checkTemplate(drafts[ch], width());
+const histOf = (ch, item) => history[C.historyKey(ch, item.idOrigem)];
 
 function rebuildQueue() {
   columns = C.resolveColumns(rows[headerIdx] || [], savedColumns);
-  queue = C.buildQueue(rows, columns, headerIdx);
+  queue = C.buildQueue(rows, columns, headerIdx, drafts[channel]);
   for (const item of queue) {
-    const h = history[item.idOrigem];
+    const h = histOf(channel, item);
     if (h && item.status === 'pendente' && (h.status === 'enviado' || h.status === 'incerto' || h.status === 'enviando')) {
       item.status = h.status === 'enviado' ? 'enviado' : 'incerto';
-      item.note = `Histórico: ${h.status} em ${new Date(h.at).toLocaleString()}`;
+      item.note = `Histórico (${C.CHANNELS[channel].label}): ${h.status} em ${new Date(h.at).toLocaleString()}`;
     }
   }
   selectedIdx = Math.min(selectedIdx, Math.max(0, queue.length - 1));
@@ -672,8 +710,8 @@ async function loadFile(file) {
     rebuildQueue();
     ui.fileInfo(file);
     ui.renderAll();
-    ui.showTab(2);
-    ui.diag(`${queue.length} linhas lidas (cabeçalho na linha ${headerIdx + 1}). Confira as colunas e a fila.`, 'ok');
+    ui.showTab(3);
+    ui.diag(`${queue.length} linhas lidas (cabeçalho na linha ${headerIdx + 1}). Escreva a mensagem e confira a prévia.`, 'ok');
   } catch (e) {
     console.error(e);
     ui.diag(`Erro ao ler a planilha: ${e.message}`, 'err');
@@ -681,94 +719,99 @@ async function loadFile(file) {
 }
 
 // 9. Execução da fila
-async function processItem(item, mode, signal) {
+async function processItem(item, snap, signal) {
+  // Texto resolvido a partir da cópia feita no início do lote e da linha DESTE ticket.
+  const { message, missing } = C.resolveMessage(snap.text, item.cells);
+  if (missing.length) throw new Error(`Marcador sem valor: ${missing.map(L => `{${L}}`).join(', ')}`);
+  if (snap.channel !== 'privada') {
+    // Canal público sem caminhos mapeados: nunca usa os seletores da resposta privada.
+    throw new Error('Resposta pública ainda sem caminhos do HugMe (Mapa JS). Nada foi feito neste ticket.');
+  }
   await Hugme.searchTicket(item.idOrigem, signal);
   ui.diag(`[Linha ${item.rowNumber}] Passo #2: abrindo Resposta privada...`);
   await Hugme.openPrivateReply(signal);
   ui.diag(`[Linha ${item.rowNumber}] Passo #3: "Busca por contato" + mensagem...`);
   await Hugme.selectTemplate(signal);
-  await Hugme.fillEditor(C.buildMessage(item.nomeCliente, item.specialistName, item.telefone), signal);
+  await Hugme.fillEditor(message, signal);
 
-  if (mode === 'teste') {
+  if (snap.mode === 'teste') {
     Hugme.findSubmit(); // só confere que existe e está habilitado
     return { resultado: 'teste-ok', nota: 'Mensagem preenchida e conferida. "Responder privado" NÃO foi clicado.' };
   }
   Hugme.findSubmit(); // botão ausente/desabilitado = erro comum, não "envio incerto"
-  history[item.idOrigem] = { status: 'enviando', at: new Date().toISOString() };
+  history[C.historyKey(snap.channel, item.idOrigem)] = { status: 'enviando', at: new Date().toISOString() };
   store.set(KEYS.history, history);
   ui.diag(`[Linha ${item.rowNumber}] Passo #4: clicando em "Responder privado"...`);
   return Hugme.submit(signal);
 }
 
+function canRun(ch) {
+  if (!queue.length) return 'Carregue uma planilha primeiro.';
+  if (ch === 'publica' && !publicReady()) return 'Resposta pública ainda não está ligada: faltam os caminhos do HugMe (Mapa JS).';
+  const errs = templateErrors(ch);
+  if (errs.length) return `Corrija a mensagem antes: ${errs.join(' ')}`;
+  return '';
+}
+
 async function startRun(mode, indexes) {
   if (run) return;
-  if (!queue.length) { ui.diag('Carregue uma planilha primeiro.', 'warn'); return; }
-  // Lido uma vez no início: mudar a caixa no meio da execução não altera o lote em andamento.
-  run = { mode, abort: new AbortController(), paused: false, skipMissing: $('skipMissing').checked };
+  const why = canRun(channel);
+  if (why) { ui.diag(why, 'warn'); if (queue.length) ui.showTab(3); return; }
+  // Cópia do canal e do texto: o editor e a troca de canal ficam travados durante o lote.
+  run = { mode, channel, text: drafts[channel], abort: new AbortController(), paused: false };
+  const snap = run;
+  const tag = `${mode === 'teste' ? 'TESTE' : 'ENVIO'} · ${C.CHANNELS[snap.channel].label}`;
   ui.setRunning(true);
   let done = 0;
-  let skipped = 0; // sem especialista
-  let skippedNoReply = 0; // sem botão "Resposta privada"
+  let skipped = 0;
+  const reasons = [];
   try {
     for (const i of indexes) {
       const item = queue[i];
-      if (!item || item.status === 'enviado' || item.status === 'ignorado') continue;
-      // Nunca reenvia: o histórico salvo é a fonte da verdade, não só o status em memória.
-      const h = history[item.idOrigem];
+      if (!item || item.status === 'enviado') continue;
+      if (item.status === 'ignorado') {
+        if (indexes.length === 1) ui.diag(`Linha ${item.rowNumber} ignorada: ${item.note}`, 'warn');
+        continue;
+      }
+      // Nunca reenvia: o histórico salvo do canal é a fonte da verdade, não só o status em memória.
+      const h = histOf(snap.channel, item);
       if (mode === 'envio' && (item.status === 'incerto' || (h && ['enviado', 'incerto', 'enviando'].includes(h.status)))) continue;
       while (run.paused && !run.abort.signal.aborted) await sleep(300);
       if (run.abort.signal.aborted) break;
 
       selectedIdx = i;
-      const blocked = C.blockReason(item);
-      // "Pular contatos sem especialista": decidido ANTES de qualquer interação com o HugMe.
-      // Não busca o ticket, não preenche a mensagem e não grava nada no histórico de envio.
-      if (blocked && run.skipMissing && C.isMissingSpecialistOnly(item)) {
-        item.status = 'pulado';
-        item.note = C.SKIP_NOTE;
-        skipped++;
-        await recordLog(item, { modo: mode, resultado: 'pulado', nota: C.SKIP_NOTE });
-        ui.renderAll();
-        ui.diag(`[${mode === 'teste' ? 'TESTE' : 'ENVIO'}] Linha ${item.rowNumber} (ID ${item.idOrigem}): ${C.SKIP_NOTE}. Seguindo para a próxima.`);
-        continue;
-      }
-      if (blocked) {
-        ui.renderQueue();
-        ui.showTab(2);
-        ui.diag(`Linha ${item.rowNumber} (ID ${item.idOrigem}) precisa de revisão: ${blocked}. Corrija e rode de novo.`, 'warn');
-        break;
-      }
-
-      ui.diag(`[${mode === 'teste' ? 'TESTE' : 'ENVIO'}] Linha ${item.rowNumber} · Passo #1: buscando ID Origem ${item.idOrigem}...`);
+      ui.diag(`[${tag}] Linha ${item.rowNumber} · Passo #1: buscando ID Origem ${item.idOrigem}...`);
       let res;
       try {
-        res = await processItem(item, mode, run.abort.signal);
+        res = await processItem(item, snap, run.abort.signal);
       } catch (e) {
-        // Se o clique em "Responder privado" já aconteceu (histórico 'enviando'), qualquer falha
-        // depois dele, inclusive "Parar", vira 'incerto' — nunca volta a ser pendente.
-        const clicked = mode === 'envio' && history[item.idOrigem] && history[item.idOrigem].status === 'enviando';
+        // Se o clique final já aconteceu (histórico 'enviando'), qualquer falha depois dele,
+        // inclusive "Parar", vira 'incerto' — nunca volta a ser pendente.
+        const key = C.historyKey(snap.channel, item.idOrigem);
+        const clicked = mode === 'envio' && history[key] && history[key].status === 'enviando';
         item.note = e.message;
         if (clicked) {
           item.status = 'incerto';
-          history[item.idOrigem] = { status: 'incerto', at: new Date().toISOString(), note: e.message };
+          history[key] = { status: 'incerto', at: new Date().toISOString(), note: e.message };
           store.set(KEYS.history, history);
           ui.renderAll();
         }
         if (e.skipNote && !clicked && !run.abort.signal.aborted) {
           item.status = 'pulado';
           item.note = e.skipNote;
-          skippedNoReply++;
-          await recordLog(item, { modo: mode, resultado: 'pulado', nota: e.skipNote });
+          skipped++;
+          reasons.push(`linha ${item.rowNumber}: ${e.skipNote}`);
+          await recordLog(item, { canal: snap.channel, modo: mode, resultado: 'pulado', nota: e.skipNote });
           ui.renderAll();
-          ui.diag(`[${mode === 'teste' ? 'TESTE' : 'ENVIO'}] Linha ${item.rowNumber} (ID ${item.idOrigem}): ${e.skipNote}. Seguindo para a próxima.`);
+          ui.diag(`[${tag}] Linha ${item.rowNumber} (ID ${item.idOrigem}): ${e.skipNote}. Seguindo para a próxima.`);
           await sleep(800);
           continue;
         }
         if (run.abort.signal.aborted) {
-          if (clicked) await recordLog(item, { modo: mode, resultado: 'incerto', nota: 'Parado durante a confirmação do envio.' });
+          if (clicked) await recordLog(item, { canal: snap.channel, modo: mode, resultado: 'incerto', nota: 'Parado durante a confirmação do envio.' });
           break;
         }
-        await recordLog(item, { modo: mode, resultado: clicked ? 'incerto' : 'erro', nota: e.message });
+        await recordLog(item, { canal: snap.channel, modo: mode, resultado: clicked ? 'incerto' : 'erro', nota: e.message });
         ui.renderAll();
         ui.diag(`Erro na linha ${item.rowNumber} (ID ${item.idOrigem}): ${e.message}`, 'err');
         break;
@@ -777,12 +820,12 @@ async function startRun(mode, indexes) {
       item.note = res.nota;
       if (mode === 'envio') {
         item.status = res.resultado; // 'enviado' | 'incerto'
-        history[item.idOrigem] = { status: res.resultado, at: new Date().toISOString(), note: res.nota };
+        history[C.historyKey(snap.channel, item.idOrigem)] = { status: res.resultado, at: new Date().toISOString(), note: res.nota };
         store.set(KEYS.history, history);
       } else {
         item.status = 'testado';
       }
-      await recordLog(item, { modo: mode, resultado: res.resultado, nota: res.nota });
+      await recordLog(item, { canal: snap.channel, modo: mode, resultado: res.resultado, nota: res.nota });
       done++;
       ui.renderAll();
 
@@ -793,11 +836,12 @@ async function startRun(mode, indexes) {
       await sleep(1500);
     }
     if (!run.abort.signal.aborted && !/err|warn/.test(ui.diagClass())) {
-      const skipTxt = (skipped ? ` ${skipped} pulado(s) — sem especialista.` : '')
-        + (skippedNoReply ? ` ${skippedNoReply} pulado(s) — sem botão "Resposta privada".` : '');
+      const ignored = indexes.filter(i => queue[i] && queue[i].status === 'ignorado').length;
+      const tail = (skipped ? ` ${skipped} pulado(s): ${reasons.join('; ')}.` : '')
+        + (ignored ? ` ${ignored} ignorado(s) por problema na planilha (veja a fila).` : '');
       ui.diag((mode === 'teste'
-        ? `Teste concluído: ${done} ticket(s) preenchido(s), nenhum enviado.`
-        : `Envio concluído: ${done} ticket(s) processado(s).`) + skipTxt, 'ok');
+        ? `Teste concluído (${C.CHANNELS[snap.channel].label}): ${done} ticket(s) preenchido(s), nenhum enviado.`
+        : `Envio concluído (${C.CHANNELS[snap.channel].label}): ${done} ticket(s) processado(s).`) + tail, 'ok');
     }
   } finally {
     if (run.abort.signal.aborted) ui.diag('Interrompido pelo operador.', 'warn');
@@ -820,7 +864,7 @@ shadow.innerHTML = `
 <style>
   :host { all: initial; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #e6edf3; }
   * { box-sizing: border-box; }
-  .panel { position: fixed; top: 24px; right: 24px; width: 560px; max-width: calc(100vw - 24px); max-height: calc(100vh - 48px);
+  .panel { position: fixed; top: 24px; right: 24px; width: 580px; max-width: calc(100vw - 24px); max-height: calc(100vh - 48px);
     background: #0d1117; border: 1px solid #30363d; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.6);
     display: flex; flex-direction: column; z-index: 2147483647; overflow: hidden; }
   .header { padding: 10px 14px; background: #161b22; border-bottom: 1px solid #30363d; display: flex; align-items: center; justify-content: space-between; cursor: move; user-select: none; }
@@ -830,6 +874,18 @@ shadow.innerHTML = `
   .icon { background: none; border: 0; color: #8b949e; cursor: pointer; font-size: 16px; padding: 2px 8px; border-radius: 6px; }
   .icon:hover { background: #21262d; color: #f0f6fc; }
   .body { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .channels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ch { text-align: left; padding: 9px 11px; border-radius: 8px; background: #161b22; color: #8b949e; cursor: pointer; font-size: 12px; border: 2px solid #30363d; }
+  .ch b { display: block; font-size: 13px; }
+  .ch .on { display: none; font-weight: 700; font-size: 11px; }
+  .ch[aria-selected="true"] { color: #fff; }
+  .ch[aria-selected="true"] .on { display: block; }
+  .ch-privada[aria-selected="true"] { background: #0f2a4a; border-color: #58a6ff; border-style: solid; }
+  .ch-publica[aria-selected="true"] { background: #3a2410; border-color: #f0883e; border-style: dashed; }
+  .ch:disabled { cursor: not-allowed; opacity: .6; }
+  .active-channel { padding: 8px 11px; border-radius: 8px; font-weight: 700; font-size: 12px; letter-spacing: .02em; }
+  .active-channel.privada { border: 2px solid #58a6ff; background: #0c1a2c; }
+  .active-channel.publica { border: 2px dashed #f0883e; background: #2a1a0b; }
   .tabs { display: flex; gap: 6px; }
   .tab { flex: 1; padding: 7px 4px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; color: #8b949e; font-weight: 600; font-size: 12px; cursor: pointer; }
   .tab.active { background: #238636; border-color: #2ea043; color: #fff; }
@@ -842,6 +898,7 @@ shadow.innerHTML = `
   .btn:disabled { opacity: .45; cursor: not-allowed; }
   .btn-test { background: #d29922; color: #161b22; }
   .btn-send { position: relative; overflow: hidden; background: #1f6feb; color: #fff; }
+  .btn-send.publica { background: #9a4a10; }
   .btn-send .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: #da3633; pointer-events: none; }
   .btn-send span { position: relative; }
   .btn-sec { background: #21262d; color: #c9d1d9; border-color: #30363d; }
@@ -860,12 +917,16 @@ shadow.innerHTML = `
   .st-incerto { background: rgba(219,109,40,.25); color: #f0883e; }
   .st-ignorado { background: rgba(218,54,51,.2); color: #f85149; }
   .st-pulado { background: rgba(110,118,129,.25); color: #adbac7; }
-  .skipopt { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #c9d1d9; padding: 6px 2px; cursor: pointer; }
-  .skipopt input { width: 15px; height: 15px; margin: 0; accent-color: #d29922; cursor: pointer; }
+  .why { display: block; color: #f85149; font-size: 10px; }
   input[type=text], input[type=url], select { background: #0c1420; color: #e6edf3; border: 1px solid #30363d; border-radius: 5px; padding: 5px 7px; font-size: 12px; width: 100%; }
-  .spec { border-color: #d29922; width: 120px; }
-  .preview { background: #0c1420; border: 1px solid #30363d; border-radius: 6px; padding: 10px; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; color: #7ee787; max-height: 170px; overflow: auto; }
-  .colgrid { display: grid; grid-template-columns: 130px 1fr 70px; gap: 6px 8px; align-items: center; }
+  textarea.editor { width: 100%; min-height: 150px; resize: vertical; background: #0c1420; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 10px; font: 13px/1.5 system-ui, sans-serif; }
+  textarea.editor:disabled { opacity: .6; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 96px; overflow: auto; }
+  .chip { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 12px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+  .errors { color: #ff7b72; font-size: 12px; white-space: pre-wrap; }
+  .target { font-size: 12px; background: #0c1420; border: 1px solid #30363d; border-radius: 6px; padding: 6px 9px; }
+  .preview { background: #0c1420; border: 1px solid #30363d; border-radius: 6px; padding: 10px; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; color: #7ee787; max-height: 190px; overflow: auto; }
+  .colgrid { display: grid; grid-template-columns: 150px 1fr 70px; gap: 6px 8px; align-items: center; }
   .src { font-size: 10px; color: #8b949e; }
   .counters { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; text-align: center; }
   .counters div { background: #0c1420; border: 1px solid #30363d; border-radius: 6px; padding: 6px 2px; }
@@ -879,15 +940,22 @@ shadow.innerHTML = `
 </style>
 <div class="panel" id="panel">
   <div class="header" id="drag">
-    <div><span class="badge">HUGME</span><span class="title">RodBot RA · Resposta Privada</span><span class="ver">v${VERSION}</span></div>
+    <div><span class="badge">HUGME</span><span class="title">RodBot RA · HugMe</span><span class="ver">v${VERSION}</span></div>
     <div><button class="icon" id="min" title="Minimizar">_</button><button class="icon" id="close" title="Fechar">×</button></div>
   </div>
   <div class="body" id="body">
+    <div class="channels" role="tablist" aria-label="Canal de resposta">
+      <button class="ch ch-privada" id="chPrivada" role="tab" data-channel="privada">✉️ <b>Resposta privada</b>Chega no e-mail do cliente<span class="on">● CANAL ATIVO</span></button>
+      <button class="ch ch-publica" id="chPublica" role="tab" data-channel="publica">🌐 <b>Resposta pública</b>Fica visível no Reclame Aqui<span class="on">● CANAL ATIVO</span></button>
+    </div>
+    <div class="active-channel" id="activeChannel"></div>
+
     <div class="tabs">
       <button class="tab active" data-tab="1">1. Planilha</button>
       <button class="tab" data-tab="2">2. Colunas</button>
-      <button class="tab" data-tab="3">3. Fila</button>
-      <button class="tab" data-tab="4">4. Executar</button>
+      <button class="tab" data-tab="3">3. Mensagem</button>
+      <button class="tab" data-tab="4">4. Fila</button>
+      <button class="tab" data-tab="5">5. Executar</button>
     </div>
 
     <div class="card" data-view="1">
@@ -901,9 +969,9 @@ shadow.innerHTML = `
     </div>
 
     <div class="card hidden" data-view="2">
-      <div class="muted">O bot procura cada campo pelo <b>nome do cabeçalho</b>; se não achar, usa a <b>letra</b>. Se a planilha mudar de layout, escolha a coluna certa abaixo. A escolha fica salva neste navegador.</div>
+      <div class="muted">O <b>ID Origem</b> liga cada linha ao ticket do HugMe. O bot procura pelo <b>nome do cabeçalho</b>; se não achar, usa a <b>letra</b>. A escolha fica salva neste navegador. O nome do cliente serve só para você conferir a fila.</div>
       <div class="colgrid" id="colGrid"></div>
-      <div class="row"><button class="btn btn-sec" id="colReset">Voltar ao padrão (C, Q, W, AA, AQ)</button></div>
+      <div class="row"><button class="btn btn-sec" id="colReset">Voltar ao padrão (C, Q)</button></div>
       <hr style="border:0;border-top:1px solid #30363d;width:100%">
       <label class="muted" for="webhook">Webhook n8n para log (opcional)</label>
       <div class="row"><input type="url" id="webhook" placeholder="https://seu-n8n/webhook/rodbot-hugme-log"><button class="btn btn-sec" id="webhookSave" style="flex:0">Salvar</button></div>
@@ -911,13 +979,24 @@ shadow.innerHTML = `
     </div>
 
     <div class="card hidden" data-view="3">
-      <div class="row" style="justify-content:space-between;align-items:center"><b id="queueTitle">Fila (0)</b><span class="muted">Clique numa linha para ver a mensagem</span></div>
-      <div class="scroll"><table><thead><tr><th>Linha</th><th>ID Origem</th><th>Cliente</th><th>Telefone</th><th>Especialista</th><th>Status</th></tr></thead><tbody id="tbody"></tbody></table></div>
-      <div class="muted" id="rowNote"></div>
+      <label for="draftPrivada" id="draftLabel"><b></b></label>
+      <textarea class="editor" id="draftPrivada" spellcheck="true" placeholder="Escreva ou cole a resposta privada. Ex.: Olá, {A}! O pedido {C} foi concluído."></textarea>
+      <textarea class="editor hidden" id="draftPublica" spellcheck="true" placeholder="Escreva ou cole a resposta pública. Ex.: Olá, {A}! O pedido {C} foi concluído."></textarea>
+      <div class="muted">Use <b>{A}</b>, <b>{B}</b> … <b>{Z}</b>, <b>{AA}</b>, <b>{AB}</b> para puxar a coluna da <b>mesma linha do ticket</b>. Clique numa coluna para inserir:</div>
+      <div class="chips" id="chips"><span class="muted">Carregue a planilha para ver as colunas.</span></div>
+      <div class="errors" id="tplErrors"></div>
+      <div class="target" id="target"></div>
       <div class="preview" id="preview">Carregue uma planilha.</div>
     </div>
 
     <div class="card hidden" data-view="4">
+      <div class="row" style="justify-content:space-between;align-items:center"><b id="queueTitle">Fila (0)</b><span class="muted">Clique numa linha para ver a mensagem dela</span></div>
+      <div class="scroll"><table><thead><tr><th>Linha</th><th>ID Origem</th><th>Cliente</th><th>Status</th></tr></thead><tbody id="tbody"></tbody></table></div>
+      <div class="target" id="target2"></div>
+      <div class="preview" id="preview2">Carregue uma planilha.</div>
+    </div>
+
+    <div class="card hidden" data-view="5">
       <div class="counters">
         <div><b id="cPend">0</b><small>Pendentes</small></div>
         <div><b id="cTest" style="color:#e3b341">0</b><small>Testados</small></div>
@@ -926,14 +1005,13 @@ shadow.innerHTML = `
         <div><b id="cIgn" style="color:#f85149">0</b><small>Ignorados</small></div>
         <div><b id="cSkip" style="color:#adbac7">0</b><small>Pulados</small></div>
       </div>
-      <div class="mode">🧪 <b>Teste</b>: busca o ticket, abre Resposta privada, aplica "Busca por contato", preenche a mensagem e <b>para antes</b> de "Responder privado". Nenhum e-mail sai.<br>📨 <b>Enviar</b>: faz o mesmo e clica em "Responder privado". O cliente recebe o e-mail.</div>
+      <div class="mode" id="modeText"></div>
       <div class="row">
         <button class="btn btn-test" id="testOne">🧪 Testar linha selecionada</button>
         <button class="btn btn-test" id="testAll">🧪 Testar fila toda</button>
       </div>
-      <label class="skipopt" title="Vale para o teste e para o envio real. Linhas puladas não abrem o ticket nem são marcadas como enviadas."><input type="checkbox" id="skipMissing"> Pular contatos sem especialista</label>
       <div class="row">
-        <button class="btn btn-send" id="send"><i class="fill" id="sendFill"></i><span id="sendLabel">📨 Segure 2s para ENVIAR de verdade</span></button>
+        <button class="btn btn-send" id="send"><i class="fill" id="sendFill"></i><span id="sendLabel"></span></button>
       </div>
       <div class="row">
         <button class="btn btn-sec" id="pause" disabled>Pausar</button>
@@ -953,6 +1031,7 @@ const el = (tag, props = {}, ...children) => {
   for (const c of children) n.append(c);
   return n;
 };
+const editorOf = ch => $(ch === 'publica' ? 'draftPublica' : 'draftPrivada');
 
 const ui = {
   showTab(n) {
@@ -969,15 +1048,34 @@ const ui = {
   fileInfo(file) {
     $('fileInfo').textContent = `${file.name} · ${(file.size / 1024).toFixed(1)} KB · cabeçalho na linha ${headerIdx + 1} · ${queue.length} linhas`;
   },
+  // Canal ativo escrito por extenso (não depende só de cor).
+  renderChannel() {
+    const ch = C.CHANNELS[channel];
+    for (const b of shadow.querySelectorAll('.ch')) b.setAttribute('aria-selected', String(b.dataset.channel === channel));
+    const off = channel === 'publica' && !publicReady() ? ' · AINDA DESLIGADO (faltam os caminhos do HugMe)' : '';
+    $('activeChannel').className = `active-channel ${channel}`;
+    $('activeChannel').textContent = channel === 'publica'
+      ? `🌐 CANAL ATIVO: RESPOSTA PÚBLICA — fica visível no Reclame Aqui${off}`
+      : '✉️ CANAL ATIVO: RESPOSTA PRIVADA — chega no e-mail do cliente';
+    $('draftPrivada').classList.toggle('hidden', channel !== 'privada');
+    $('draftPublica').classList.toggle('hidden', channel !== 'publica');
+    $('draftLabel').firstElementChild.textContent = `Mensagem da ${ch.label.toLowerCase()} (${ch.destino})`;
+    $('draftLabel').htmlFor = editorOf(channel).id;
+    $('sendLabel').textContent = `${channel === 'publica' ? '🌐' : '📨'} Segure 2s para ${ch.acao}`;
+    $('send').className = `btn btn-send ${channel}`;
+    $('modeText').replaceChildren(...(channel === 'publica'
+      ? [el('b', { textContent: '🌐 Resposta pública' }), ` — ${publicReady() ? 'Testar preenche e para antes de publicar. Publicar deixa a resposta visível no Reclame Aqui.' : 'desligada até chegarem os caminhos do HugMe (Mapa JS). Você já pode escrever e conferir a prévia.'}`]
+      : [el('b', { textContent: '✉️ Resposta privada' }), ' — 🧪 Testar: busca o ticket, abre Resposta privada, aplica "Busca por contato", preenche a mensagem e para antes de "Responder privado". 📨 Enviar: faz o mesmo e clica em "Responder privado"; o cliente recebe por e-mail.']));
+  },
   renderColumns() {
     const grid = $('colGrid');
     grid.replaceChildren();
     const headerRow = rows[headerIdx] || [];
-    const width = Math.max(headerRow.length, 43);
+    const w = Math.max(headerRow.length, 43);
     for (const [field, def] of Object.entries(C.FIELDS)) {
       const cur = columns ? columns[field] : null;
       const sel = el('select', { title: def.label });
-      for (let i = 0; i < width; i++) {
+      for (let i = 0; i < w; i++) {
         const letter = C.colIndexToLetter(i);
         const name = String(headerRow[i] ?? '').trim();
         sel.append(el('option', { value: String(i), textContent: name ? `${letter} — ${name}` : letter }));
@@ -998,46 +1096,50 @@ const ui = {
       );
     }
   },
+  renderMessage() {
+    const chips = $('chips');
+    if (rows.length) {
+      const headerRow = rows[headerIdx] || [];
+      const sample = rows.slice(headerIdx + 1).find(r => r && r.some(c => String(c ?? '').trim())) || [];
+      chips.replaceChildren(...Array.from({ length: width() }, (_, i) => {
+        const L = C.colIndexToLetter(i);
+        const name = String(headerRow[i] ?? '').trim();
+        const ex = String(sample[i] ?? '').trim().slice(0, 18);
+        const b = el('button', { className: 'chip', type: 'button', textContent: `{${L}} ${name || '(sem cabeçalho)'}`, title: ex ? `Ex. da 1ª linha: ${ex}` : 'Vazia na 1ª linha' });
+        b.onclick = () => insertAtCursor(`{${L}}`);
+        return b;
+      }));
+    }
+    const errs = rows.length ? templateErrors() : C.checkTemplate(drafts[channel], 16384).filter(e => !/não existe/.test(e));
+    $('tplErrors').textContent = errs.map(e => `⚠️ ${e}`).join('\n');
+  },
+  renderTarget() {
+    const item = queue[selectedIdx];
+    const txt = item
+      ? `Prévia da linha ${item.rowNumber} · ticket ID Origem ${item.idOrigem || '—'}${item.nomeCliente ? ` · ${item.nomeCliente}` : ''} · ${C.CHANNELS[channel].label}`
+      : 'Carregue uma planilha para ver a prévia.';
+    const prev = !item ? 'Carregue uma planilha.'
+      : C.blockReason(item) ? `⚠️ Esta linha não será enviada: ${C.blockReason(item)}\n\n${item.message}`
+      : item.message || '(mensagem vazia)';
+    $('target').textContent = $('target2').textContent = txt;
+    $('preview').textContent = $('preview2').textContent = prev;
+  },
   renderQueue() {
-    $('queueTitle').textContent = `Fila (${queue.length})`;
+    $('queueTitle').textContent = `Fila (${queue.length}) · ${C.CHANNELS[channel].label}`;
     const tbody = $('tbody');
     tbody.replaceChildren();
     queue.forEach((item, idx) => {
-      let specCell;
-      if (item.isAmbiguous && item.status !== 'ignorado') {
-        const inp = el('input', { type: 'text', className: 'spec', value: item.specialistName, placeholder: 'Definir nome' });
-        inp.setAttribute('list', 'rodbot-tags-' + idx);
-        const dl = el('datalist', { id: 'rodbot-tags-' + idx });
-        item.candidateTags.forEach(t => dl.append(el('option', { value: t })));
-        inp.onclick = e => e.stopPropagation();
-        inp.onchange = () => {
-          item.specialistName = inp.value.trim();
-          item.isAmbiguous = !item.specialistName;
-          item.ambiguityReason = 'Definido pelo operador';
-          item.message = C.buildMessage(item.nomeCliente, item.specialistName || '{Especialista}', item.telefone);
-          // Nome corrigido no painel: a linha volta para a fila normal.
-          if (item.status === 'pulado' && item.note === C.SKIP_NOTE && item.specialistName) { item.status = 'pendente'; item.note = ''; }
-          selectedIdx = idx;
-          ui.renderAll();
-        };
-        specCell = el('td', {}, el('div', { className: 'muted', textContent: '⚠️ revisar' }), inp, dl);
-      } else {
-        specCell = el('td', { textContent: item.specialistName || '—' });
-      }
+      const st = el('td', {}, el('span', { className: `st st-${item.status}`, textContent: item.status }));
+      if (item.status === 'ignorado' || item.status === 'pulado') st.append(el('span', { className: 'why', textContent: item.note }));
       const tr = el('tr', { className: idx === selectedIdx ? 'sel' : '' },
         el('td', { textContent: String(item.rowNumber) }),
         el('td', {}, el('b', { textContent: item.idOrigem || '—' })),
-        el('td', { textContent: item.nomeCliente }),
-        el('td', { textContent: item.telefone }),
-        specCell,
-        el('td', {}, el('span', { className: `st st-${item.status}`, textContent: item.status === 'pulado' ? (item.note || C.SKIP_NOTE) : item.status }))
+        el('td', { textContent: item.nomeCliente || '—' }),
+        st
       );
-      tr.onclick = () => { selectedIdx = idx; ui.renderQueue(); };
+      tr.onclick = () => { selectedIdx = idx; ui.renderQueue(); ui.renderTarget(); };
       tbody.append(tr);
     });
-    const item = queue[selectedIdx];
-    $('preview').textContent = item ? C.buildMessage(item.nomeCliente, item.specialistName || '{Especialista}', item.telefone) : 'Carregue uma planilha.';
-    $('rowNote').textContent = item ? (C.blockReason(item) ? `⚠️ ${C.blockReason(item)}` : item.note || '') : '';
   },
   renderCounters() {
     const n = s => queue.filter(i => i.status === s).length;
@@ -1052,24 +1154,70 @@ const ui = {
     $('webhookStatus').textContent = webhookStatus || (webhookUrl ? 'Webhook configurado.' : 'Sem webhook: o log fica só neste navegador.');
   },
   renderAll() {
+    ui.renderChannel();
     ui.renderColumns();
+    ui.renderMessage();
     ui.renderQueue();
+    ui.renderTarget();
     ui.renderCounters();
     ui.renderWebhookStatus();
+    ui.renderButtons();
+  },
+  renderButtons() {
+    const blocked = Boolean(run) || (channel === 'publica' && !publicReady());
+    $('testOne').disabled = blocked;
+    $('testAll').disabled = blocked;
+    $('send').disabled = blocked;
   },
   setRunning(on) {
-    $('testOne').disabled = on;
-    $('testAll').disabled = on;
-    $('send').disabled = on;
-    $('skipMissing').disabled = on;
+    for (const id of ['chPrivada', 'chPublica', 'draftPrivada', 'draftPublica', 'file']) $(id).disabled = on;
     $('pause').disabled = !on;
     $('stop').disabled = !on;
     $('pause').textContent = 'Pausar';
+    ui.renderButtons();
   }
 };
 
 // Eventos
 shadow.querySelectorAll('.tab').forEach(t => { t.onclick = () => ui.showTab(t.dataset.tab); });
+
+// Troca de canal: cada canal tem o próprio editor e o próprio rascunho; nada é copiado entre eles.
+for (const b of shadow.querySelectorAll('.ch')) {
+  b.onclick = () => {
+    if (run || b.dataset.channel === channel) return;
+    channel = b.dataset.channel;
+    store.set(KEYS.channel, channel);
+    rebuildQueue();
+    ui.renderAll();
+  };
+}
+
+for (const ch of ['privada', 'publica']) {
+  const ed = editorOf(ch);
+  ed.value = drafts[ch];
+  ed.oninput = () => {
+    if (run) return;
+    drafts[ch] = C.normalizeText(ed.value);
+    store.set(draftKey(ch), drafts[ch]);
+    if (ch !== channel) return;
+    rebuildQueue();
+    ui.renderMessage();
+    ui.renderQueue();
+    ui.renderTarget();
+    ui.renderCounters();
+  };
+}
+
+function insertAtCursor(text) {
+  const ed = editorOf(channel);
+  if (ed.disabled) return;
+  const a = ed.selectionStart ?? ed.value.length;
+  const b = ed.selectionEnd ?? ed.value.length;
+  ed.value = ed.value.slice(0, a) + text + ed.value.slice(b);
+  ed.focus();
+  ed.selectionStart = ed.selectionEnd = a + text.length;
+  ed.oninput();
+}
 
 const drop = $('drop');
 drop.onclick = () => $('file').click();
@@ -1078,6 +1226,7 @@ drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => {
   e.preventDefault();
   drop.classList.remove('over');
+  if (run) return;
   if (e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
 };
 $('file').onchange = () => { if ($('file').files.length) loadFile($('file').files[0]); };
@@ -1105,7 +1254,7 @@ $('webhookSave').onclick = () => {
 $('testOne').onclick = () => startRun('teste', [selectedIdx]);
 $('testAll').onclick = () => startRun('teste', eligibleIndexes());
 
-// Envio real: segurar 2s + confirmação com a contagem
+// Envio real: segurar 2s + confirmação com o canal, a contagem e o 1º texto
 const HOLD_MS = 2000;
 let holdTimer = null;
 const resetHold = () => {
@@ -1115,21 +1264,23 @@ const resetHold = () => {
   $('sendFill').style.width = '0';
 };
 $('send').onpointerdown = () => {
-  if (run || !queue.length) return;
+  if (run || $('send').disabled) return;
+  const why = canRun(channel);
+  if (why) { ui.diag(why, 'warn'); return; }
   $('sendFill').style.transition = `width ${HOLD_MS}ms linear`;
   requestAnimationFrame(() => { $('sendFill').style.width = '100%'; });
   holdTimer = setTimeout(() => {
     resetHold();
-    const open = queue.filter(i => i.status === 'pendente' || i.status === 'testado' || i.status === 'pulado');
-    const skipMissing = $('skipMissing').checked;
-    const toSkip = skipMissing ? open.filter(i => C.isMissingSpecialistOnly(i)) : [];
-    const toSend = open.filter(i => !toSkip.includes(i));
-    if (!toSend.length && !toSkip.length) { ui.diag('Nada pendente para enviar.', 'warn'); return; }
-    if (toSend.length) {
-      const skipLine = toSkip.length ? `\n${toSkip.length} contato(s) sem especialista serão pulados.` : '';
-      if (!confirm(`ENVIO REAL: ${toSend.length} cliente(s) vão receber a resposta privada por e-mail.${skipLine}\n\nContinuar?`)) return;
-    }
-    // Sem nada a enviar (todas as linhas sem especialista): roda só para registrar os pulados; nenhum e-mail sai.
+    const toSend = queue.filter(i => (i.status === 'pendente' || i.status === 'testado' || i.status === 'pulado') && !histOf(channel, i));
+    const ignored = queue.filter(i => i.status === 'ignorado').length;
+    if (!toSend.length) { ui.diag('Nada pendente para enviar neste canal.', 'warn'); return; }
+    const head = channel === 'publica'
+      ? `PUBLICAÇÃO REAL NO RECLAME AQUI: ${toSend.length} resposta(s) ficarão PÚBLICAS.`
+      : `ENVIO REAL POR E-MAIL: ${toSend.length} cliente(s) vão receber a resposta privada.`;
+    const ign = ignored ? `\n${ignored} linha(s) com problema na planilha serão puladas.` : '';
+    const first = toSend[0];
+    const sample = `\n\nPrimeiro ticket: ID Origem ${first.idOrigem} (linha ${first.rowNumber})\n---\n${first.message.slice(0, 400)}${first.message.length > 400 ? '…' : ''}\n---`;
+    if (!confirm(`${head}${ign}${sample}\n\nContinuar?`)) return;
     startRun('envio', eligibleIndexes());
   }, HOLD_MS);
 };
@@ -1184,6 +1335,7 @@ window.__rodbotHugme = {
   loadFile,
   getQueue: () => queue,
   getLog: () => logEntries.slice(),
+  getChannel: () => channel,
   SELECTORS,
   core: C
 };

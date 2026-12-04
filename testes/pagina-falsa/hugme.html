@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>HugMe (página falsa para testes)</title>
+<style>.toast-success{position:fixed;bottom:10px;left:10px;background:#2a2;color:#fff;padding:8px}</style></head>
+<body>
+<!--
+  Página FALSA do HugMe, só para testes. Dados fictícios.
+  CONFIRMADO (Mapa JS do Rodrigo, usado na v3.2.0): os 4 caminhos da Resposta privada.
+  DEDUZIDO (não confirmado no site real): o resto da estrutura, o modelo "Busca por contato"
+  trocando o texto do editor, o aviso .toast-success depois de "Responder privado".
+-->
+<div><input id="input-id-reclamacao" placeholder="ID da reclamação"><button class="btn-search">Buscar</button></div>
+<div id="main-content"></div>
+<script>
+  window.__enviados = [];
+  const SEM_RESPOSTA_PRIVADA = ['1000003'];
+  const main = document.getElementById('main-content');
+  const input = document.getElementById('input-id-reclamacao');
+  function abrir(id) {
+    if (!/^\d{6,12}$/.test(id)) return;
+    location.hash = '#/tickets/minha-lista/' + id;
+    const link = SEM_RESPOSTA_PRIVADA.includes(id) ? '' :
+      '<ul><li class="btn_resp_privada_tiqt"><a class="pointer">Resposta privada</a></li></ul>';
+    main.innerHTML = '<div class="ticket-view"><h2 class="ticket-view-header">' + id + '</h2>' + link + '</div>';
+    const a = main.querySelector('a.pointer');
+    if (a) a.onclick = () => abrirPrivada(id);
+  }
+  function abrirPrivada(id) {
+    const box = document.createElement('ticket-view-response');
+    box.setAttribute('type', "'ra-private-reply'");
+    box.style.display = 'block';
+    box.innerHTML = '<div class="response-container">'
+      + '<div class="response-btn-reply"><button class="btn-model">Modelo 1</button><button class="btn-model">Modelo 2</button><button class="btn-model">Busca por contato</button></div>'
+      + '<div class="note-editable" contenteditable="true"></div>'
+      + '<div class="buttons-response"><button class="btn-undo">Responder privado</button></div></div>';
+    main.querySelector('.ticket-view').append(box);
+    const ed = box.querySelector('.note-editable');
+    box.querySelectorAll('.btn-model')[2].onclick = () => { ed.innerHTML = '<p>Texto do modelo Busca por contato</p>'; };
+    box.querySelector('.btn-undo').onclick = () => {
+      window.__enviados.push({ id, html: ed.innerHTML, texto: ed.innerText });
+      box.remove();
+      const t = document.createElement('div'); t.className = 'toast-success'; t.textContent = 'Resposta enviada';
+      document.body.append(t); setTimeout(() => t.remove(), 1200);
+    };
+  }
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') abrir(input.value.trim()); });
+</script>
+</body>
+</html>

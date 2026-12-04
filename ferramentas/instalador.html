@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Instalar · RodBot RA HugMe v3.2.0</title>
+<title>Instalar · RodBot RA HugMe v{{VERSAO}}</title>
 <style>
   body { background:#0d1117; color:#e6edf3; font:16px/1.6 system-ui, "Segoe UI", Roboto, sans-serif; max-width:780px; margin:40px auto; padding:0 24px; }
   h1 { color:#f0f6fc; margin:.2em 0; } p, li { color:#c9d1d9; } b { color:#f0f6fc; }
@@ -16,31 +16,37 @@
 </style>
 </head>
 <body>
-<p><b>HugMe · Reclame Aqui</b> · versão 3.2.0</p>
+<p><b>HugMe · Reclame Aqui</b> · versão {{VERSAO}}</p>
 <h1>RodBot RA HugMe</h1>
-<p>Envia a Resposta Privada do HugMe para cada ticket de uma planilha <code>.xlsx</code>. O cliente do Reclame Aqui recebe a resposta por e-mail.</p>
+<p>Responde em lote os tickets de uma planilha <code>.xlsx</code>, dentro do HugMe, com o texto que você escrever. Dois canais no mesmo painel:</p>
+<ul>
+  <li><b>✉️ Resposta privada</b>: chega no e-mail do cliente.</li>
+  <li><b>🌐 Resposta pública</b>: fica visível no Reclame Aqui. <b>Ainda desligada</b> nesta versão: faltam os caminhos do HugMe para esse canal. Já dá para escrever o texto e ver a prévia.</li>
+</ul>
 
 <div class="card" style="text-align:center">
   <p>Arraste o botão verde para a barra de favoritos (<code>Ctrl + Shift + B</code> mostra a barra):</p>
-  <a class="bm" href="{{CODIGO}}">⭐ RodBot RA HugMe</a>
+  <a class="bm" href="{{CODIGO}}">⭐ RodBot RA HugMe v{{VERSAO}}</a>
 </div>
 
 <div class="card">
   <ol>
-    <li>Abra o HugMe logado em <code>https://app.hugme.com.br/app.html#/tickets/minha-lista/...</code> e clique no favorito.</li>
+    <li>Abra o HugMe logado em <code>https://app.hugme.com.br/app.html#/tickets/minha-lista/...</code> e clique no favorito. Se o painel antigo estiver aberto, feche-o antes.</li>
+    <li>No topo do painel, escolha o canal: <b>✉️ Resposta privada</b> ou <b>🌐 Resposta pública</b>. O canal ativo aparece escrito por extenso.</li>
     <li><b>1. Planilha</b>: arraste o <code>.xlsx</code>. A leitura é feita no navegador.</li>
-    <li><b>2. Colunas</b>: o bot acha as colunas pelo nome do cabeçalho (Id Origem, Nome, Telefones, Tags, Atribuído Para). Se a planilha mudar, escolha a coluna certa na lista. A escolha fica salva.</li>
-    <li><b>3. Fila</b>: confira as linhas. Linhas com várias tags pedem o nome do especialista. Clique numa linha para ver a mensagem.</li>
-    <li><b>4. Executar</b>:
+    <li><b>2. Colunas</b>: confira a coluna <b>ID Origem</b>, que liga cada linha ao ticket.</li>
+    <li><b>3. Mensagem</b>: escreva ou cole o texto. Use <code>{A}</code>, <code>{B}</code> … <code>{AA}</code> para puxar a coluna da <b>mesma linha do ticket</b>. Cada canal tem o próprio texto, e um nunca aparece no outro.</li>
+    <li><b>4. Fila</b>: clique numa linha para ver a mensagem final dela. Linha com coluna vazia usada no texto, ou sem ID Origem, fica <b>ignorada</b>, com o motivo, e o lote segue.</li>
+    <li><b>5. Executar</b>:
       <ul>
-        <li><b>🧪 Testar</b>: busca o ticket, abre Resposta privada, aplica "Busca por contato" e preenche a mensagem, mas <b>não</b> clica em "Responder privado". Nenhum e-mail sai.</li>
-        <li><b>📨 Segure 2s para ENVIAR</b>: faz o mesmo e clica em "Responder privado", um ticket por vez, depois de uma confirmação com a contagem.</li>
-        <li><b>☐ Pular contatos sem especialista</b> (desmarcada por padrão, logo abaixo dos botões de teste): no teste e no envio, linhas sem especialista viram <b>Pulado — sem especialista</b> na fila e no log, sem abrir o ticket, e o lote segue para a próxima linha. Se você digitar o nome do especialista na fila antes de rodar, a linha é processada normalmente. Desmarcada, a fila para na primeira linha sem especialista, como antes.</li>
-        <li><b>Ticket sem "Resposta privada"</b>: se o link não aparecer em 5s, a linha vira <b>Pulado — sem botão "Resposta privada"</b> e o lote segue para o próximo cliente (no teste e no envio).</li>
+        <li><b>🧪 Testar</b>: busca o ticket, abre Resposta privada, aplica "Busca por contato" e preenche a sua mensagem, mas <b>não</b> clica em "Responder privado". Nenhum e-mail sai.</li>
+        <li><b>📨 Segure 2s para ENVIAR POR E-MAIL</b>: faz o mesmo e clica em "Responder privado", um ticket por vez, depois de uma confirmação com a contagem e o primeiro texto.</li>
+        <li><b>Ticket sem "Resposta privada"</b>: se o link não aparecer em 5s, a linha vira <b>Pulado</b> e o lote segue.</li>
       </ul>
     </li>
   </ol>
-  <p class="warn">Um envio sem confirmação na tela vira <b>incerto</b>, a fila para e esse ticket nunca é reenviado automaticamente. Confira no HugMe.</p>
+  <p class="warn">Um envio sem confirmação na tela vira <b>incerto</b>, a fila para e esse ticket nunca é reenviado automaticamente. Confira no HugMe. O histórico é separado por canal: o que já foi enviado na v3.2.0 conta como resposta privada.</p>
+  <p class="warn">Mudou de versão? A anterior fica em <code>instalar-rodbot-hugme-v3.2.0-anterior.html</code>.</p>
 </div>
 
 <div class="card">
