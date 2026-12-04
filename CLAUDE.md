@@ -28,15 +28,6 @@ Se um repositório tiver um CLAUDE.md próprio, as regras dele valem mais para a
 
 Quem revisa o seu trabalho sou eu, com pouco tempo. Toda resposta tem que ser lida em segundos, de cima pra baixo.
 
-Comece toda resposta final com estas 4 partes, nesta ordem, cada uma com um título curto em negrito:
-
-1. **Precisa de você**: o que eu tenho que decidir, aprovar ou fazer agora, em passos numerados. Se não tiver nada,
-   escreva "Nada".
-2. **Terminou?**: "Sim", "Não" ou "Em parte", e em uma frase o que ficou faltando.
-3. **Como chegou lá**: no máximo 3 linhas, só o caminho principal, pra eu pegar uma volta errada sem ler tudo.
-4. **O que deu errado**: tudo que falhou, que não deu pra ler, que não foi conferido ou que você supôs (ex.: "testado
-   só na página falsa"). Se nada deu errado, escreva "Nada". Nunca esconda um problema no meio do texto.
-
 Regras:
 - Curto. Sem introdução, sem repetir o pedido, sem narrar o que você vai fazer, sem resumo no final.
 - Frases simples, em português do dia a dia.
