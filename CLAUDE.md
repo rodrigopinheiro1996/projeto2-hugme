@@ -33,7 +33,7 @@ Regras:
 - Frases simples, em português do dia a dia.
 - Números e nomes exatos. Se não tem certeza, diga que não tem.
 - Quando o resultado for longo (relatório, análise, comparação), entregue em formato visual (uma página, uma planilha,
-  um painel ou um quadro) e na resposta deixe só as 4 partes e o link ou arquivo.
+  um painel ou um quadro)
 
 ## Como eu recebo as entregas
 
