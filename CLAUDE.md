@@ -143,8 +143,6 @@ Ainda não capturado: lista com "Atendente" marcado; se digitar no campo da list
 
 ## Como desenvolver nos meus repositórios
 
-- **Nunca edite o `javascript:` codificado nem o HTML final à mão.** Código em `src/`, `npm run build` gera o
-  HTML instalador, e o HTML regerado vai no mesmo commit (um teste confere que está em sincronia com `src/`).
 - Separe **funções puras** (testáveis no Node) do código que mexe no DOM.
 - **Teste primeiro**: reproduza o bug num teste, veja falhar, corrija, veja passar.
 - Testes de tela com **Playwright** contra uma **página falsa** do site (Blip/HugMe) montada a partir dos fatos
